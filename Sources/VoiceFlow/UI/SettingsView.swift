@@ -154,7 +154,22 @@ private struct TranscriptionTab: View {
                 Picker("Engine", selection: $store.config.engine) {
                     ForEach(TranscriptionEngineKind.allCases) { Text($0.label).tag($0) }
                 }
-                TextField("Language", text: $store.config.localeIdentifier, prompt: Text("System default (e.g. en-US, en-IN, hi-IN)"))
+                TextField("Language", text: $store.config.localeIdentifier,
+                          prompt: Text(store.config.indianEnglish ? "Automatic: English (India)" : "System default (e.g. en-US, en-IN, hi-IN)"))
+            }
+
+            Section("Indian English & mixed languages") {
+                Toggle("Indian English", isOn: $store.config.indianEnglish)
+                Text("Recognises speech as English (India). Writes British-style spelling, lakh and crore, ₹, day-first dates, and keeps Indian expressions like \"prepone\", \"do the needful\", \"today itself\".")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Understand Hindi mixed into English (Hinglish)", isOn: $store.config.mixHindi)
+                Toggle("Understand Telugu mixed into English (Tenglish)", isOn: $store.config.mixTelugu)
+                Picker("Write Hindi and Telugu words in", selection: $store.config.mixedScript) {
+                    ForEach(MixedScript.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.config.mixHindi && !store.config.mixTelugu)
+                Text("Talk the way you normally do: \"theek hai yaar, I'll send it kal\" or \"chala baagundi andi\". Words are never translated. Claude fixes the Hindi and Telugu words the recogniser mishears, so this works best with an Anthropic key in AI Editing.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             switch store.config.engine {

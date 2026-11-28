@@ -126,6 +126,16 @@ public struct VoiceFlowConfig: Codable, Equatable, Sendable {
     public var whisperCppBinary: String = "/opt/homebrew/bin/whisper-cli"
     public var whisperCppModel: String = ""
 
+    // Language
+    /// Indian English: en-IN recognition, British-style spelling, lakh/crore, ₹, Indian usage kept.
+    public var indianEnglish: Bool = true
+    /// Understand Hindi words mixed into English (Hinglish).
+    public var mixHindi: Bool = true
+    /// Understand Telugu words mixed into English (Tenglish).
+    public var mixTelugu: Bool = true
+    /// How Hindi/Telugu words are written.
+    public var mixedScript: MixedScript = .roman
+
     // AI editing (Claude)
     public var aiCleanupEnabled: Bool = true
     public var anthropicAPIKey: String = ""
@@ -163,6 +173,7 @@ public struct VoiceFlowConfig: Codable, Equatable, Sendable {
         case hotkeySide, playSounds, muteAudioWhileDictating, restoreClipboard, keepHistory, showIdleBar, launchAtLogin
         case engine, localeIdentifier, whisperAPIBaseURL, whisperAPIKey, whisperAPIModel
         case whisperCppBinary, whisperCppModel
+        case indianEnglish, mixHindi, mixTelugu, mixedScript
         case aiCleanupEnabled, anthropicAPIKey, claudeModel, claudeEffort, useScreenContext
         case customInstructions, styles
         case vocabulary, replacements, snippets
@@ -190,6 +201,10 @@ public struct VoiceFlowConfig: Codable, Equatable, Sendable {
         whisperAPIModel = value(.whisperAPIModel, d.whisperAPIModel)
         whisperCppBinary = value(.whisperCppBinary, d.whisperCppBinary)
         whisperCppModel = value(.whisperCppModel, d.whisperCppModel)
+        indianEnglish = value(.indianEnglish, d.indianEnglish)
+        mixHindi = value(.mixHindi, d.mixHindi)
+        mixTelugu = value(.mixTelugu, d.mixTelugu)
+        mixedScript = value(.mixedScript, d.mixedScript)
         aiCleanupEnabled = value(.aiCleanupEnabled, d.aiCleanupEnabled)
         anthropicAPIKey = value(.anthropicAPIKey, d.anthropicAPIKey)
         claudeModel = value(.claudeModel, d.claudeModel)

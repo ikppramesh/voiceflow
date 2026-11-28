@@ -55,11 +55,12 @@ final class TranscriptionService {
 
     func prepare(config: VoiceFlowConfig, force: Bool = false) async {
         guard config.engine == .appleOnDevice else { return }
-        if !force, preparedFor == config.localeIdentifier, case .ready = appleState { return }
+        let localeID = config.effectiveLocaleIdentifier
+        if !force, preparedFor == localeID, case .ready = appleState { return }
         if case .preparing = appleState, !force { return }
         appleState = .preparing
         do {
-            let prepared = try await apple.prepare(localeID: config.localeIdentifier) { [weak self] fraction in
+            let prepared = try await apple.prepare(localeID: localeID) { [weak self] fraction in
                 Task { @MainActor in
                     guard let self else { return }
                     switch self.appleState {
@@ -68,7 +69,7 @@ final class TranscriptionService {
                     }
                 }
             }
-            preparedFor = config.localeIdentifier
+            preparedFor = localeID
             appleState = .ready(prepared.locale.identifier)
         } catch {
             appleState = .failed(error.localizedDescription)
@@ -76,15 +77,16 @@ final class TranscriptionService {
     }
 
     func makeSession(config: VoiceFlowConfig) throws -> TranscriptionSession {
-        let language = Self.languageCode(config.localeIdentifier)
+        let language = config.whisperLanguage
+        let profile = config.languageProfile
         let vocabulary = config.vocabulary.map(\.trimmed).filter { !$0.isEmpty }
-        let prompt = vocabulary.isEmpty ? nil : vocabulary.joined(separator: ", ")
+        let prompt = profile.whisperPrompt(vocabulary: vocabulary)
 
         switch config.engine {
         case .appleOnDevice:
             switch appleState {
             case .ready:
-                return try apple.makeSession(vocabulary: vocabulary)
+                return try apple.makeSession(vocabulary: profile.recognizerHints(vocabulary: vocabulary))
             case let .downloading(fraction):
                 throw TranscriptionError.notReady("Downloading the speech model (\(Int(fraction * 100))%)…")
             case let .failed(message):
@@ -121,11 +123,6 @@ final class TranscriptionService {
         }
     }
 
-    static func languageCode(_ identifier: String) -> String? {
-        let id = identifier.trimmed
-        guard !id.isEmpty else { return nil }
-        return Locale(identifier: id).language.languageCode?.identifier
-    }
 }
 
 /// Collects 16 kHz mono audio, then hands a WAV to a batch transcriber when the key is released.

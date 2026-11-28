@@ -23,6 +23,7 @@ VoiceFlow is a small native menu-bar app you build and run yourself: push-to-tal
 | Live indicator | A small breathing dot at the bottom of the screen shows VoiceFlow is ready; while you talk it grows into bars that move with your voice |
 | AI auto-edits | Claude removes "um/uh", applies "at 2, no wait, 3" → "at 3", fixes punctuation, formats lists, writes numbers/emails/URLs properly |
 | Context awareness | Reads the app you're in and the text before your cursor, so sentences continue naturally and names are spelled right |
+| Indian English + Hinglish/Tenglish | On by default: recognises English (India), writes British-style spelling, lakh/crore, ₹ and day-first dates, keeps Indian expressions ("prepone", "today itself"). Hindi and Telugu words mixed into your English are recovered and kept, never translated, in English letters or their own script (**Settings → Transcription**) |
 | Styles per app | Formal / Casual / Very casual / Technical, per category (email, work chat, personal chat, code, AI chats, other) |
 | Command Mode | Select text, hold **⌥ + ⌃**, say "make this more concise" / "translate to Hindi" / "turn this into bullets". With nothing selected it writes new text ("draft a polite reply saying I'm out until Monday") |
 | Dictionary | Vocabulary words + forced replacements ("p m s engine" → `pms_engine`) |
@@ -42,7 +43,7 @@ VoiceFlow is a small native menu-bar app you build and run yourself: push-to-tal
 ## Install
 
 ```bash
-git clone https://github.com/rameshinampudi/voiceflow.git
+git clone https://github.com/ikppramesh/voiceflow.git
 cd voiceflow
 make install        # builds build/VoiceFlow.app, copies it to ~/Applications, launches it
 ```

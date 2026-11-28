@@ -50,7 +50,7 @@ public struct DictationPipeline: Sendable {
             let user = PromptBuilder.commandUserMessage(
                 instruction: corrected, context: context,
                 vocabulary: config.vocabulary, customInstructions: config.customInstructions)
-            let result = try await rewriter.rewrite(system: PromptBuilder.commandSystemPrompt, user: user)
+            let result = try await rewriter.rewrite(system: PromptBuilder.commandSystemPrompt(for: config.languageProfile), user: user)
             guard !result.trimmed.isEmpty else { throw PipelineError.emptyTranscript }
             // With a selection, the paste replaces it exactly; otherwise join the surrounding text.
             let text = context.selectedText == nil
@@ -68,7 +68,7 @@ public struct DictationPipeline: Sendable {
                     let user = PromptBuilder.dictationUserMessage(
                         transcript: tokenized, context: context, style: config.style(for: context.category),
                         vocabulary: config.vocabulary, customInstructions: config.customInstructions)
-                    text = try await rewriter.rewrite(system: PromptBuilder.dictationSystemPrompt, user: user)
+                    text = try await rewriter.rewrite(system: PromptBuilder.dictationSystemPrompt(for: config.languageProfile), user: user)
                     aiUsed = true
                 } catch {
                     text = LocalCleanup.clean(tokenized)

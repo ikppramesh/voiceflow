@@ -48,11 +48,14 @@ enum CLI {
     private static func selfTest(config: VoiceFlowConfig) async {
         print("Config:        \(ConfigStore().fileURL.path)")
         print("Engine:        \(config.engine.label)")
-        print("Language:      \(config.localeIdentifier.isEmpty ? "system (\(Locale.current.identifier))" : config.localeIdentifier)")
+        let localeID = config.effectiveLocaleIdentifier
+        print("Language:      \(localeID.isEmpty ? "system (\(Locale.current.identifier))" : localeID)")
+        let profile = config.languageProfile
+        print("Indian English: \(profile.indianEnglish ? "on" : "off"); mixed in: \(profile.mixed.isEmpty ? "none" : profile.mixed.map(\.label).joined(separator: ", ")) (\(profile.script.rawValue) script)")
         print("Accessibility: \(Permissions.accessibilityTrusted ? "granted" : "NOT granted")")
         print("Microphone:    \(describe(Permissions.microphoneStatus))")
         print("SpeechTranscriber available: \(SpeechTranscriber.isAvailable)")
-        let requested = config.localeIdentifier.isEmpty ? Locale.current : Locale(identifier: config.localeIdentifier)
+        let requested = localeID.isEmpty ? Locale.current : Locale(identifier: localeID)
         let supported = await SpeechTranscriber.supportedLocale(equivalentTo: requested)
         print("Supported locale for \(requested.identifier): \(supported?.identifier ?? "none")")
         if let supported {

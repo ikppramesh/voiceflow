@@ -15,7 +15,7 @@ func pipelineChecks(_ t: Checks) async {
         var config = VoiceFlowConfig()
         config.snippets = [Snippet(trigger: "my calendar link", expansion: "https://cal.example/me")]
         let rewriter = FakeRewriter { system, user in
-            guard system == PromptBuilder.dictationSystemPrompt, user.contains("Book time here ⟦S1⟧") else {
+            guard system == PromptBuilder.dictationSystemPrompt(for: VoiceFlowConfig().languageProfile), user.contains("Book time here ⟦S1⟧") else {
                 return "WRONG PROMPT"
             }
             return "book time here: ⟦S1⟧"
@@ -61,7 +61,7 @@ func pipelineChecks(_ t: Checks) async {
 
     await t.runAsync("command mode replaces the selection verbatim") {
         let rewriter = FakeRewriter { system, user in
-            guard system == PromptBuilder.commandSystemPrompt,
+            guard system == PromptBuilder.commandSystemPrompt(for: VoiceFlowConfig().languageProfile),
                   user.contains("<selected_text>\nhey send it\n</selected_text>")
             else { return "WRONG PROMPT" }
             return "Could you please send it?"

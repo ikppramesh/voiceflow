@@ -98,7 +98,7 @@ final class AppController {
     func settingsChanged(old: VoiceFlowConfig, new: VoiceFlowConfig) {
         hotkeys.side = new.hotkeySide
         if old.showIdleBar != new.showIdleBar { publishStatus() }
-        if old.engine != new.engine || old.localeIdentifier != new.localeIdentifier {
+        if old.engine != new.engine || old.effectiveLocaleIdentifier != new.effectiveLocaleIdentifier {
             // Debounced: the language field changes on every keystroke.
             reprepareWork?.cancel()
             let work = DispatchWorkItem { [weak self] in
