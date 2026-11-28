@@ -10,6 +10,8 @@ final class HotkeyMonitor {
     /// Returns true to swallow the event.
     var onEvent: ((HotkeyEvent) -> Bool)?
     var onPasteLast: (() -> Void)?
+    /// Every real (non-synthetic) key press, before it reaches the app.
+    var onKeyDown: ((Int) -> Void)?
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -99,8 +101,13 @@ final class HotkeyMonitor {
         case 59, 62:  // left / right Control
             let down = raw & (keyCode == 59 ? Self.leftControlMask : Self.rightControlMask) != 0
             return down ? send(.controlDown) : false
-        case 54, 55:  // Command
-            return flags.contains(.maskCommand) ? send(.otherModifierDown) : false
+        case 54, 55:  // Command: a double tap starts hands-free, a single tap stops it
+            let now = ProcessInfo.processInfo.systemUptime
+            if flags.contains(.maskCommand) {
+                let others = !flags.intersection([.maskAlternate, .maskControl, .maskShift, .maskSecondaryFn]).isEmpty
+                return send(.commandDown(time: now, otherModifiersHeld: others))
+            }
+            return send(.commandUp(time: now))
         case 56, 60:  // Shift
             return flags.contains(.maskShift) ? send(.otherModifierDown) : false
         case 63:  // fn
@@ -111,6 +118,7 @@ final class HotkeyMonitor {
     }
 
     private func handleKeyDown(keyCode: Int, flags: CGEventFlags) -> Bool {
+        onKeyDown?(keyCode)
         if keyCode == 53 { return send(.escapeDown) }
         // ⌃⌘V — paste the last transcript.
         if keyCode == 9, flags.contains(.maskCommand), flags.contains(.maskControl),

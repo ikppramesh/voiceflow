@@ -14,7 +14,10 @@ public enum HotkeyEvent: Equatable, Sendable {
     case triggerUp(time: TimeInterval)
     /// Control was pressed while the trigger is held → Command Mode.
     case controlDown
-    /// ⌘, ⇧, fn or the other Option key went down — the user is doing a shortcut.
+    /// ⌘ went down. `otherModifiersHeld`: ⌥, ⌃, ⇧ or fn was already down.
+    case commandDown(time: TimeInterval, otherModifiersHeld: Bool)
+    case commandUp(time: TimeInterval)
+    /// ⇧, fn or the other Option key went down — the user is doing a shortcut.
     case otherModifierDown
     /// A regular key or mouse button — the user is doing a shortcut or Option-click.
     case otherKeyDown
@@ -51,7 +54,8 @@ public struct HotkeyResult: Equatable, Sendable {
 
 /// Push-to-talk on a modifier key:
 /// - hold ⌥ → talk, release → insert
-/// - tap ⌥ twice → hands-free; tap ⌥ again to stop, Esc to cancel
+/// - tap ⌘ twice → hands-free; tap ⌘ once more to stop and insert, Esc to cancel
+///   (⌘ shortcuts like ⌘C or ⌘Tab while listening don't stop it: only a clean ⌘ tap does)
 /// - hold ⌥ and add ⌃ → Command Mode
 /// - ⌥ used as part of a shortcut (⌥+key, ⌘⌥…, ⌥-click) → silently ignored
 public struct HotkeyStateMachine: Sendable {
@@ -60,36 +64,57 @@ public struct HotkeyStateMachine: Sendable {
         /// Key is down, mic is running, but we don't know yet if this is a hold or a shortcut.
         case pending(downAt: TimeInterval, mode: DictationMode)
         case holding(mode: DictationMode)
-        /// Second press of a double-tap, still held down.
-        case handsFreeArming(mode: DictationMode)
         case handsFree(mode: DictationMode)
-        /// Hands-free stop key is down; we finish on key-up so ⌥ isn't held during paste.
-        case handsFreeStopping(mode: DictationMode)
     }
 
     public private(set) var state: State = .idle
     public var activationDelay: TimeInterval
+    /// Longest gap between the two ⌘ taps.
     public var doubleTapWindow: TimeInterval
-    private var lastTapUpAt: TimeInterval?
+    /// Longest ⌘ press that still counts as a tap.
+    public var maxTapDuration: TimeInterval
+    /// When the current ⌘ press started, while no other key has joined it.
+    private var commandPressAt: TimeInterval?
+    private var lastCommandTapUpAt: TimeInterval?
 
-    public init(activationDelay: TimeInterval = 0.18, doubleTapWindow: TimeInterval = 0.35) {
+    public init(activationDelay: TimeInterval = 0.18, doubleTapWindow: TimeInterval = 0.4, maxTapDuration: TimeInterval = 0.35) {
         self.activationDelay = activationDelay
         self.doubleTapWindow = doubleTapWindow
+        self.maxTapDuration = maxTapDuration
     }
 
     public var isBusy: Bool { state != .idle }
 
     public var isHandsFree: Bool {
-        switch state {
-        case .handsFree, .handsFreeArming, .handsFreeStopping: return true
-        default: return false
-        }
+        if case .handsFree = state { return true }
+        return false
     }
 
     /// Back to idle without emitting actions (used when capture failed to start).
     public mutating func reset() {
         state = .idle
-        lastTapUpAt = nil
+        commandPressAt = nil
+        lastCommandTapUpAt = nil
+    }
+
+    /// Tracks ⌘ taps. Returns true when this ⌘ release completes a clean tap.
+    private mutating func trackCommand(_ event: HotkeyEvent) -> Bool {
+        switch event {
+        case let .commandDown(time, others):
+            commandPressAt = others ? nil : time
+            if others { lastCommandTapUpAt = nil }
+        case let .commandUp(time):
+            defer { commandPressAt = nil }
+            if let down = commandPressAt, time - down <= maxTapDuration { return true }
+            lastCommandTapUpAt = nil
+        case .otherKeyDown, .otherModifierDown, .triggerDown, .controlDown, .escapeDown:
+            // ⌘ was part of a shortcut (⌘C, ⌘-click, ⌘⌥…): not a tap.
+            commandPressAt = nil
+            lastCommandTapUpAt = nil
+        default:
+            break
+        }
+        return false
     }
 
     public mutating func handle(_ event: HotkeyEvent) -> HotkeyResult {
@@ -103,17 +128,15 @@ public struct HotkeyStateMachine: Sendable {
                 guard time - downAt >= activationDelay - 0.001 else { return .none }
                 state = .holding(mode: mode)
                 return HotkeyResult([.activate(mode, handsFree: false)])
-            case let .triggerUp(time):
-                // A quick tap: maybe the first half of a double-tap.
+            case .triggerUp:
+                // A quick tap of ⌥: nothing to dictate.
                 state = .idle
-                lastTapUpAt = time
                 return HotkeyResult([.cancel(silent: true)])
             case .controlDown:
                 state = .pending(downAt: downAt, mode: .command)
                 return HotkeyResult([.modeChanged(.command)])
-            case .otherKeyDown, .otherModifierDown, .escapeDown:
+            case .otherKeyDown, .otherModifierDown, .escapeDown, .commandDown:
                 state = .idle
-                lastTapUpAt = nil
                 return HotkeyResult([.cancel(silent: true)])
             default:
                 return .none
@@ -123,13 +146,12 @@ public struct HotkeyStateMachine: Sendable {
             switch event {
             case .triggerUp:
                 state = .idle
-                lastTapUpAt = nil
                 return HotkeyResult([.finish])
             case .controlDown:
                 guard mode != .command else { return .none }
                 state = .holding(mode: .command)
                 return HotkeyResult([.modeChanged(.command)])
-            case .otherKeyDown, .otherModifierDown:
+            case .otherKeyDown, .otherModifierDown, .commandDown:
                 state = .idle
                 return HotkeyResult([.cancel(silent: false)])
             case .escapeDown:
@@ -139,23 +161,14 @@ public struct HotkeyStateMachine: Sendable {
                 return .none
             }
 
-        case let .handsFreeArming(mode):
-            switch event {
-            case .triggerUp:
-                state = .handsFree(mode: mode)
-                return .none
-            case .escapeDown:
+        case .handsFree:
+            if trackCommand(event) {
+                // A clean ⌘ tap: stop. It fires on release, so ⌘ isn't held during the paste.
                 state = .idle
-                return HotkeyResult([.cancel(silent: false)], swallow: true)
-            default:
-                return .none
+                lastCommandTapUpAt = nil
+                return HotkeyResult([.finish])
             }
-
-        case let .handsFree(mode):
             switch event {
-            case .triggerDown:
-                state = .handsFreeStopping(mode: mode)
-                return .none
             case .toggleHandsFree:
                 state = .idle
                 return HotkeyResult([.finish])
@@ -163,45 +176,33 @@ public struct HotkeyStateMachine: Sendable {
                 state = .idle
                 return HotkeyResult([.cancel(silent: false)], swallow: true)
             default:
-                // Typing, clicking, other shortcuts: hands-free keeps listening.
-                return .none
-            }
-
-        case .handsFreeStopping:
-            switch event {
-            case .triggerUp:
-                state = .idle
-                return HotkeyResult([.finish])
-            case .escapeDown:
-                state = .idle
-                return HotkeyResult([.cancel(silent: false)], swallow: true)
-            default:
+                // Typing, clicking, ⌥, ⌘ shortcuts: hands-free keeps listening.
                 return .none
             }
         }
     }
 
     private mutating func handleIdle(_ event: HotkeyEvent) -> HotkeyResult {
+        let pressAt = commandPressAt
+        if trackCommand(event), case let .commandUp(time) = event {
+            if let last = lastCommandTapUpAt, let pressAt, pressAt - last <= doubleTapWindow {
+                // Second clean ⌘ tap: start listening hands-free.
+                lastCommandTapUpAt = nil
+                state = .handsFree(mode: .dictation)
+                return HotkeyResult([.startCapture(.dictation), .activate(.dictation, handsFree: true)])
+            }
+            lastCommandTapUpAt = time
+            return .none
+        }
         switch event {
         case let .triggerDown(time, controlHeld, otherModifiersHeld):
-            guard !otherModifiersHeld else {
-                lastTapUpAt = nil
-                return .none
-            }
+            guard !otherModifiersHeld else { return .none }
             let mode: DictationMode = controlHeld ? .command : .dictation
-            if let last = lastTapUpAt, time - last <= doubleTapWindow {
-                lastTapUpAt = nil
-                state = .handsFreeArming(mode: mode)
-                return HotkeyResult([.startCapture(mode), .activate(mode, handsFree: true)])
-            }
             state = .pending(downAt: time, mode: mode)
             return HotkeyResult([.startCapture(mode), .scheduleTick(after: activationDelay)])
         case .toggleHandsFree:
             state = .handsFree(mode: .dictation)
             return HotkeyResult([.startCapture(.dictation), .activate(.dictation, handsFree: true)])
-        case .otherKeyDown, .otherModifierDown:
-            lastTapUpAt = nil
-            return .none
         default:
             return .none
         }

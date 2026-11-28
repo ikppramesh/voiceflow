@@ -162,7 +162,7 @@ struct PillView: View {
             .frame(width: 26, height: 26)
             VoiceBars(level: model.level, tint: tint)
             if handsFree {
-                Text("⌥ to finish · esc to cancel")
+                Text("tap ⌘ to finish · esc to cancel")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
             }

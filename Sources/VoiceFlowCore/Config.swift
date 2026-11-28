@@ -149,6 +149,9 @@ public struct VoiceFlowConfig: Codable, Equatable, Sendable {
     public var vocabulary: [String] = []
     public var replacements: [Replacement] = []
     public var snippets: [Snippet] = []
+    /// Watch the field after inserting and learn from words the user fixes by hand.
+    public var learnFromEdits: Bool = true
+    public var learnedCorrections: [LearnedCorrection] = []
 
     public init() {}
 
@@ -176,7 +179,7 @@ public struct VoiceFlowConfig: Codable, Equatable, Sendable {
         case indianEnglish, mixHindi, mixTelugu, mixedScript
         case aiCleanupEnabled, anthropicAPIKey, claudeModel, claudeEffort, useScreenContext
         case customInstructions, styles
-        case vocabulary, replacements, snippets
+        case vocabulary, replacements, snippets, learnFromEdits, learnedCorrections
     }
 
     /// Lenient decoding: missing or unknown values fall back to defaults, so old
@@ -215,6 +218,8 @@ public struct VoiceFlowConfig: Codable, Equatable, Sendable {
         vocabulary = value(.vocabulary, d.vocabulary)
         replacements = value(.replacements, d.replacements)
         snippets = value(.snippets, d.snippets)
+        learnFromEdits = value(.learnFromEdits, d.learnFromEdits)
+        learnedCorrections = value(.learnedCorrections, d.learnedCorrections)
     }
 }
 

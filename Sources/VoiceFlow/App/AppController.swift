@@ -38,6 +38,7 @@ final class AppController {
     let history: HistoryStore
     let transcription = TranscriptionService()
     let pill = FlowPillController()
+    let editWatcher = EditWatcher()
 
     private let recorder = AudioRecorder()
     private let hotkeys = HotkeyMonitor()
@@ -83,6 +84,11 @@ final class AppController {
         hotkeys.side = settings.config.hotkeySide
         hotkeys.onEvent = { [weak self] event in self?.handle(event) ?? false }
         hotkeys.onPasteLast = { [weak self] in self?.pasteLast() }
+        // Return / Enter: read the field before the app sends and clears it.
+        hotkeys.onKeyDown = { [weak self] keyCode in
+            if keyCode == 36 || keyCode == 76 { self?.editWatcher.checkpoint() }
+        }
+        editWatcher.onEdited = { [weak self] inserted, edited in self?.learn(inserted: inserted, edited: edited) }
         transcription.onAppleStateChange = { [weak self] _ in self?.publishStatus() }
         installHotkeys()
         Task { await transcription.prepare(config: settings.config) }
@@ -215,6 +221,7 @@ final class AppController {
             return
         }
         guard session != nil, var current = capture else { return }
+        editWatcher.finish()  // learn from the last dictation before starting a new one
         current.activated = true
         current.handsFree = handsFree
         current.mode = mode
@@ -295,6 +302,9 @@ final class AppController {
                 let outcome = await TextInserter.insert(output.text, restoreClipboard: config.restoreClipboard)
                 Log.app.notice("Dictation inserted: \(seconds, format: .fixed(precision: 1))s audio, \(raw.count) → \(output.text.count) chars, AI \(output.aiUsed)")
                 lastInsertedText = output.text.trimmed
+                if config.learnFromEdits, current.mode == .dictation, !current.isSecureField, outcome == .pasted {
+                    editWatcher.start(inserted: output.text)
+                }
                 if config.keepHistory, !current.isSecureField {
                     history.add(HistoryEntry(
                         appName: current.appName, mode: current.mode, rawText: raw,
@@ -326,6 +336,20 @@ final class AppController {
                 Sounds.error()
             }
         }
+    }
+
+    /// Keeps the words the user fixed by hand, so the next dictation gets them right.
+    private func learn(inserted: String, edited: String) {
+        guard settings.config.learnFromEdits else { return }
+        let candidates = CorrectionLearner.corrections(
+            inserted: inserted, edited: edited, isEnglishWord: EnglishWords.contains)
+        guard !candidates.isEmpty else { return }
+        let merged = CorrectionLearner.merge(candidates, into: settings.config.learnedCorrections)
+        settings.config.learnedCorrections = merged.list
+        guard !merged.learned.isEmpty else { return }
+        let summary = merged.learned.map { "\($0.wrong) → \($0.right)" }.joined(separator: ", ")
+        Log.app.notice("Learned \(merged.learned.count) correction(s) from edits")
+        pill.flash("Learned: \(summary)", isError: false, seconds: 2.4)
     }
 
     /// Copies a past dictation so it can be pasted anywhere with ⌘V.

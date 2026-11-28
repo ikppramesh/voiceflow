@@ -79,7 +79,7 @@ private struct GeneralTab: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Hold ⌥ and talk, release to insert.")
-                    Text("Double-tap ⌥ for hands-free; tap ⌥ again to finish, esc to cancel.")
+                    Text("Double-tap ⌘ to keep listening hands-free; tap ⌘ once more to finish and insert, esc to cancel. ⌘ shortcuts like ⌘C or ⌘Tab don't stop it.")
                     Text("Hold ⌥ and add ⌃ for Command Mode: select text and say what to change.")
                     Text("⌃⌘V pastes your last dictation again.")
                 }
@@ -283,6 +283,35 @@ private struct DictionaryTab: View {
                 Text("Vocabulary")
             } footer: {
                 Text("Names and jargon the recognizer and Claude should spell your way.")
+            }
+
+            Section {
+                Toggle("Learn from words I fix after dictating", isOn: $store.config.learnFromEdits)
+                ForEach($store.config.learnedCorrections) { $item in
+                    HStack {
+                        TextField("Heard", text: $item.wrong)
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                        TextField("Write", text: $item.right)
+                        Text(item.forced ? "always" : "when it fits")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .help(item.forced
+                                  ? "Replaced every time, before Claude sees the text."
+                                  : "A real English word, so Claude only swaps it when the sentence fits.")
+                        if item.timesSeen > 1 {
+                            Text("×\(item.timesSeen)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        RemoveButton { store.config.learnedCorrections.removeAll { $0.id == item.id } }
+                    }
+                }
+                if !store.config.learnedCorrections.isEmpty {
+                    Button("Forget all learned words", role: .destructive) {
+                        store.config.learnedCorrections.removeAll()
+                    }
+                }
+            } header: {
+                Text("Learned from your edits")
+            } footer: {
+                Text("After VoiceFlow inserts text, it watches that field for a minute. When you fix a misheard word (\"Aditi\" → \"Adithi\", \"tick hai\" → \"theek hai\"), it remembers the fix and gets it right next time. Rewriting a whole sentence isn't treated as a fix. Change a fix back and VoiceFlow forgets it.")
             }
 
             Section {

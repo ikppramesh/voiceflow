@@ -36,7 +36,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         statusLine.isEnabled = false
         menu.addItem(statusLine)
-        let hint = NSMenuItem(title: "Hold ⌥ to talk · double-tap for hands-free", action: nil, keyEquivalent: "")
+        let hint = NSMenuItem(title: "Hold ⌥ to talk · double-tap ⌘ for hands-free", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
         menu.addItem(.separator())

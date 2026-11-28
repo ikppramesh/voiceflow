@@ -42,14 +42,15 @@ public struct DictationPipeline: Sendable {
     public func run(transcript: String, context: DictationContext) async throws -> PipelineOutput {
         let raw = transcript.trimmed
         guard !raw.isEmpty else { throw PipelineError.emptyTranscript }
-        let corrected = Personalization.applyReplacements(raw, config.replacements)
+        let corrected = Personalization.applyReplacements(raw, config.effectiveReplacements)
 
         switch context.mode {
         case .command:
             guard let rewriter else { throw PipelineError.commandNeedsAI }
             let user = PromptBuilder.commandUserMessage(
                 instruction: corrected, context: context,
-                vocabulary: config.vocabulary, customInstructions: config.customInstructions)
+                vocabulary: config.vocabulary, customInstructions: config.customInstructions,
+                corrections: config.recentCorrections)
             let result = try await rewriter.rewrite(system: PromptBuilder.commandSystemPrompt(for: config.languageProfile), user: user)
             guard !result.trimmed.isEmpty else { throw PipelineError.emptyTranscript }
             // With a selection, the paste replaces it exactly; otherwise join the surrounding text.
@@ -67,7 +68,8 @@ public struct DictationPipeline: Sendable {
                 do {
                     let user = PromptBuilder.dictationUserMessage(
                         transcript: tokenized, context: context, style: config.style(for: context.category),
-                        vocabulary: config.vocabulary, customInstructions: config.customInstructions)
+                        vocabulary: config.vocabulary, customInstructions: config.customInstructions,
+                        corrections: config.recentCorrections)
                     text = try await rewriter.rewrite(system: PromptBuilder.dictationSystemPrompt(for: config.languageProfile), user: user)
                     aiUsed = true
                 } catch {

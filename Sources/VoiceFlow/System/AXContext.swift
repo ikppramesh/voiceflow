@@ -48,6 +48,18 @@ enum AXContext {
         return ns.substring(with: NSRange(location: start, length: end - start))
     }
 
+    /// The whole text of a field, unless it's a large document.
+    static func fullValue(_ element: AXUIElement, maxCharacters: Int) -> String? {
+        if let count = attribute(element, kAXNumberOfCharactersAttribute) as? Int, count > maxCharacters { return nil }
+        guard let value = string(element, kAXValueAttribute), (value as NSString).length <= maxCharacters else { return nil }
+        return value
+    }
+
+    /// Cursor position (UTF-16 offset), if the app reports one.
+    static func cursorLocation(_ element: AXUIElement) -> Int? {
+        selectedRange(element)?.location
+    }
+
     static func focusedWindowTitle(pid: pid_t) -> String? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)

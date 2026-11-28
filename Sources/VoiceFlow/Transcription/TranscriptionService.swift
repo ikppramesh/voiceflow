@@ -79,7 +79,7 @@ final class TranscriptionService {
     func makeSession(config: VoiceFlowConfig) throws -> TranscriptionSession {
         let language = config.whisperLanguage
         let profile = config.languageProfile
-        let vocabulary = config.vocabulary.map(\.trimmed).filter { !$0.isEmpty }
+        let vocabulary = config.recognitionVocabulary
         let prompt = profile.whisperPrompt(vocabulary: vocabulary)
 
         switch config.engine {

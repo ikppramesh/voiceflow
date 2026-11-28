@@ -71,9 +71,9 @@ public enum PromptBuilder {
 
     public static func dictationUserMessage(
         transcript: String, context: DictationContext, style: WritingStyle,
-        vocabulary: [String], customInstructions: String
+        vocabulary: [String], customInstructions: String, corrections: [LearnedCorrection] = []
     ) -> String {
-        var lines = contextLines(context: context, vocabulary: vocabulary, customInstructions: customInstructions)
+        var lines = contextLines(context: context, vocabulary: vocabulary, customInstructions: customInstructions, corrections: corrections)
         lines.insert("Writing style. \(style.guidance)", at: 2)
         if let before = context.precedingText, !before.trimmed.isEmpty {
             lines.append("Text already in the field, just before the cursor:\n<before_cursor>\(before)</before_cursor>")
@@ -85,9 +85,10 @@ public enum PromptBuilder {
     }
 
     public static func commandUserMessage(
-        instruction: String, context: DictationContext, vocabulary: [String], customInstructions: String
+        instruction: String, context: DictationContext, vocabulary: [String], customInstructions: String,
+        corrections: [LearnedCorrection] = []
     ) -> String {
-        var lines = contextLines(context: context, vocabulary: vocabulary, customInstructions: customInstructions)
+        var lines = contextLines(context: context, vocabulary: vocabulary, customInstructions: customInstructions, corrections: corrections)
         if context.selectedText == nil, let before = context.precedingText, !before.trimmed.isEmpty {
             lines.append("Text already in the field, just before the cursor:\n<before_cursor>\(before)</before_cursor>")
         }
@@ -102,7 +103,8 @@ public enum PromptBuilder {
     }
 
     private static func contextLines(
-        context: DictationContext, vocabulary: [String], customInstructions: String
+        context: DictationContext, vocabulary: [String], customInstructions: String,
+        corrections: [LearnedCorrection]
     ) -> [String] {
         var lines = ["<context>", "App: \(context.appName ?? "Unknown app") (\(context.category.label))"]
         if let title = context.windowTitle?.trimmed, !title.isEmpty {
@@ -111,6 +113,11 @@ public enum PromptBuilder {
         let words = vocabulary.map(\.trimmed).filter { !$0.isEmpty }
         if !words.isEmpty {
             lines.append("Vocabulary (use these spellings): \(words.joined(separator: ", "))")
+        }
+        let fixes = corrections.filter { !$0.wrong.trimmed.isEmpty && !$0.right.trimmed.isEmpty }
+        if !fixes.isEmpty {
+            let list = fixes.map { "\($0.wrong) → \($0.right)" }.joined(separator: "; ")
+            lines.append("Words the user corrected by hand in earlier dictations (wrong → right). When the transcript has the wrong form, or something that sounds like it, and the right form fits, write the right form: \(list)")
         }
         let custom = customInstructions.trimmed
         if !custom.isEmpty {

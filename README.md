@@ -19,7 +19,7 @@ VoiceFlow is a small native menu-bar app you build and run yourself: push-to-tal
 | Feature | How it works |
 |---|---|
 | Hold a key to talk, release to insert | Hold **⌥ Option** (either side, or pick left/right) |
-| Hands-free mode | **Double-tap ⌥**; tap ⌥ again to finish, **Esc** to cancel |
+| Hands-free mode | **Double-tap ⌘ Command** to keep listening; tap ⌘ once more to finish and insert, **Esc** to cancel. ⌘ shortcuts (⌘C, ⌘Tab) while listening don't stop it |
 | Live indicator | A small breathing dot at the bottom of the screen shows VoiceFlow is ready; while you talk it grows into bars that move with your voice |
 | AI auto-edits | Claude removes "um/uh", applies "at 2, no wait, 3" → "at 3", fixes punctuation, formats lists, writes numbers/emails/URLs properly |
 | Context awareness | Reads the app you're in and the text before your cursor, so sentences continue naturally and names are spelled right |
@@ -27,6 +27,7 @@ VoiceFlow is a small native menu-bar app you build and run yourself: push-to-tal
 | Styles per app | Formal / Casual / Very casual / Technical, per category (email, work chat, personal chat, code, AI chats, other) |
 | Command Mode | Select text, hold **⌥ + ⌃**, say "make this more concise" / "translate to Hindi" / "turn this into bullets". With nothing selected it writes new text ("draft a polite reply saying I'm out until Monday") |
 | Dictionary | Vocabulary words + forced replacements ("p m s engine" → `pms_engine`) |
+| Learns from your fixes | After inserting, VoiceFlow watches the field for a minute. Fix a misheard word ("Aditi" → "Adithi") and it remembers it for next time. Review or delete learned words in **Settings → Dictionary** |
 | Snippets | Say "my calendar link" → inserts the exact saved text |
 | Paste last transcript | **⌃⌘V** |
 | History | Everything you say is kept: **menu bar → Recent Dictations** (click to copy, then ⌘V anywhere) or **History…** (⌘Y) to search all of it, copy the edited or original text, or delete entries. Kept even when inserting fails |
@@ -70,7 +71,7 @@ make install
 | Do this | To |
 |---|---|
 | Hold ⌥, speak, release | Dictate |
-| Double-tap ⌥ … tap ⌥ | Hands-free dictation (Esc cancels) |
+| Double-tap ⌘ … tap ⌘ | Hands-free dictation (Esc cancels) |
 | Select text, hold ⌥ + ⌃, speak an instruction | Rewrite the selection |
 | Hold ⌥ + ⌃ with nothing selected | Have Claude write text at the cursor |
 | ⌃⌘V | Paste the last dictation again |
@@ -125,6 +126,5 @@ Tests/VoiceFlowChecks/      unit checks (a plain executable: the Command Line To
 
 ## Not done yet
 
-- Learning new dictionary words automatically from your edits after insertion
 - Automatic language detection with the on-device engine (pick a language in Settings, or use a Whisper engine)
 - Notarized release builds
