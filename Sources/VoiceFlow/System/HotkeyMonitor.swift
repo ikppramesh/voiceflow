@@ -7,6 +7,11 @@ import CoreGraphics
 @MainActor
 final class HotkeyMonitor {
     var side: HotkeySide = .either
+    /// fn / a mouse side button as a second push-to-talk key.
+    var extraTrigger: ExtraTrigger = .none
+    /// ⌃⌘Z: remove the last dictation. ⌃⌘R: replace it with the raw transcript.
+    var onUndoLast: (() -> Void)?
+    var onUseRaw: (() -> Void)?
     /// Returns true to swallow the event.
     var onEvent: ((HotkeyEvent) -> Bool)?
     var onPasteLast: (() -> Void)?
@@ -26,7 +31,7 @@ final class HotkeyMonitor {
 
     func start() -> Bool {
         if tap != nil { return true }
-        let types: [CGEventType] = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let types: [CGEventType] = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .otherMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
 
         let callback: CGEventTapCallBack = { _, type, event, refcon in
@@ -34,10 +39,11 @@ final class HotkeyMonitor {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags.rawValue
             let userData = event.getIntegerValueField(.eventSourceUserData)
+            let button = event.getIntegerValueField(.mouseEventButtonNumber)
             let typeRaw = type.rawValue
             let swallow = MainActor.assumeIsolated {
                 Unmanaged<HotkeyMonitor>.fromOpaque(refcon).takeUnretainedValue()
-                    .process(typeRaw: typeRaw, keyCode: keyCode, flags: flags, userData: userData)
+                    .process(typeRaw: typeRaw, keyCode: keyCode, flags: flags, userData: userData, button: button)
             }
             return swallow ? nil : Unmanaged.passUnretained(event)
         }
@@ -63,7 +69,7 @@ final class HotkeyMonitor {
         source = nil
     }
 
-    private func process(typeRaw: UInt32, keyCode: Int64, flags rawFlags: UInt64, userData: Int64) -> Bool {
+    private func process(typeRaw: UInt32, keyCode: Int64, flags rawFlags: UInt64, userData: Int64, button: Int64) -> Bool {
         guard let type = CGEventType(rawValue: typeRaw) else { return false }
         let flags = CGEventFlags(rawValue: rawFlags)
         switch type {
@@ -75,6 +81,12 @@ final class HotkeyMonitor {
         case .keyDown:
             if userData == TextInserter.syntheticEventMarker { return false }
             return handleKeyDown(keyCode: Int(keyCode), flags: flags)
+        case .otherMouseDown where extraTrigger.mouseButton == Int(button):
+            _ = send(triggerDown(flags))
+            return true  // don't also go "back" in the browser
+        case .otherMouseUp where extraTrigger.mouseButton == Int(button):
+            _ = send(.triggerUp(time: ProcessInfo.processInfo.systemUptime))
+            return true
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             _ = send(.otherKeyDown)  // ⌥-click / ⌥-drag is not dictation
             return false
@@ -91,12 +103,7 @@ final class HotkeyMonitor {
             let isDown = raw & (isLeft ? Self.leftOptionMask : Self.rightOptionMask) != 0
             let isTrigger = side == .either || (side == .left && isLeft) || (side == .right && !isLeft)
             guard isTrigger else { return isDown ? send(.otherModifierDown) : false }
-            if isDown {
-                let others = !flags.intersection([.maskCommand, .maskShift, .maskSecondaryFn]).isEmpty
-                return send(.triggerDown(
-                    time: ProcessInfo.processInfo.systemUptime,
-                    controlHeld: flags.contains(.maskControl), otherModifiersHeld: others))
-            }
+            if isDown { return send(triggerDown(flags)) }
             return send(.triggerUp(time: ProcessInfo.processInfo.systemUptime))
         case 59, 62:  // left / right Control
             let down = raw & (keyCode == 59 ? Self.leftControlMask : Self.rightControlMask) != 0
@@ -108,9 +115,14 @@ final class HotkeyMonitor {
                 return send(.commandDown(time: now, otherModifiersHeld: others))
             }
             return send(.commandUp(time: now))
-        case 56, 60:  // Shift
-            return flags.contains(.maskShift) ? send(.otherModifierDown) : false
-        case 63:  // fn
+        case 56, 60:  // Shift: with ⌥ held, switches to Translate
+            return flags.contains(.maskShift) ? send(.shiftDown) : false
+        case 63:  // fn / Globe
+            if extraTrigger == .fn {
+                return flags.contains(.maskSecondaryFn)
+                    ? send(triggerDown(flags))
+                    : send(.triggerUp(time: ProcessInfo.processInfo.systemUptime))
+            }
             return flags.contains(.maskSecondaryFn) ? send(.otherModifierDown) : false
         default:
             return false
@@ -120,13 +132,25 @@ final class HotkeyMonitor {
     private func handleKeyDown(keyCode: Int, flags: CGEventFlags) -> Bool {
         onKeyDown?(keyCode)
         if keyCode == 53 { return send(.escapeDown) }
-        // ⌃⌘V — paste the last transcript.
-        if keyCode == 9, flags.contains(.maskCommand), flags.contains(.maskControl),
+        // ⌃⌘V paste the last transcript · ⌃⌘Z undo it · ⌃⌘R swap in the raw transcript.
+        if flags.contains(.maskCommand), flags.contains(.maskControl),
            !flags.contains(.maskAlternate), !flags.contains(.maskShift) {
-            onPasteLast?()
-            return true
+            switch keyCode {
+            case 9: onPasteLast?(); return true
+            case 6 where onUndoLast != nil: onUndoLast?(); return true
+            case 15 where onUseRaw != nil: onUseRaw?(); return true
+            default: break
+            }
         }
         return send(.otherKeyDown)
+    }
+
+    private func triggerDown(_ flags: CGEventFlags) -> HotkeyEvent {
+        .triggerDown(
+            time: ProcessInfo.processInfo.systemUptime,
+            controlHeld: flags.contains(.maskControl),
+            otherModifiersHeld: flags.contains(.maskCommand) || (flags.contains(.maskSecondaryFn) && extraTrigger != .fn),
+            shiftHeld: flags.contains(.maskShift))
     }
 
     private func send(_ event: HotkeyEvent) -> Bool {

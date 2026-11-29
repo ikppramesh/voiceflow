@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VoiceFlowCore
 
 /// What the resting bar says about VoiceFlow.
 enum IdleStatus: Equatable {
@@ -12,8 +13,8 @@ enum PillState: Equatable {
     case hidden
     /// Always-on resting indicator: a small breathing dot.
     case idle(IdleStatus)
-    case listening(command: Bool, handsFree: Bool)
-    case processing(command: Bool)
+    case listening(mode: DictationMode, handsFree: Bool)
+    case processing(mode: DictationMode)
     case message(String, isError: Bool)
 }
 
@@ -22,6 +23,11 @@ final class PillModel: ObservableObject {
     @Published var state: PillState = .hidden
     /// Smoothed microphone level, 0…1 (fast attack, slow release, like a VU meter).
     @Published var level: CGFloat = 0
+    /// The words so far, while listening (live preview).
+    @Published var liveText: String = ""
+    /// What hold ⌥ + ⇧ translates into, for the pill's hint.
+    @Published var translateTarget: String = "English"
+    @Published var meetingStartedAt: Date?
 
     func push(level raw: Float) {
         let target = CGFloat(raw)
@@ -29,6 +35,11 @@ final class PillModel: ObservableObject {
     }
 
     func resetLevel() { level = 0 }
+
+    func setLive(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != liveText { liveText = trimmed }
+    }
 }
 
 /// The floating bar at the bottom of the screen.
@@ -45,7 +56,10 @@ final class FlowPillController {
     func show(_ state: PillState) {
         hideWork?.cancel()
         if case .listening = state {
-            if case .listening = model.state {} else { model.resetLevel() }
+            if case .listening = model.state {} else {
+                model.resetLevel()
+                model.liveText = ""
+            }
         }
         present(state)
     }
@@ -88,7 +102,7 @@ final class FlowPillController {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 64),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 120),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -111,8 +125,28 @@ final class FlowPillController {
 
 // MARK: - Views
 
-private let brandCyan = Color(red: 0.45, green: 0.80, blue: 1.0)
-private let brandViolet = Color(red: 0.62, green: 0.55, blue: 1.0)
+private let brandCyan = Color(red: 0.13, green: 0.91, blue: 1.0)
+private let brandViolet = Color(red: 0.62, green: 0.45, blue: 1.0)
+private let brandMagenta = Color(red: 1.0, green: 0.30, blue: 0.86)
+private let brandAmber = Color(red: 1.0, green: 0.72, blue: 0.25)
+
+private func modeTint(_ mode: DictationMode) -> Color {
+    switch mode {
+    case .dictation: return brandCyan
+    case .command: return brandViolet
+    case .translate: return brandAmber
+    case .meeting: return brandMagenta
+    }
+}
+
+private func modeIcon(_ mode: DictationMode) -> String {
+    switch mode {
+    case .dictation: return "mic.fill"
+    case .command: return "wand.and.stars"
+    case .translate: return "character.bubble.fill"
+    case .meeting: return "record.circle"
+    }
+}
 
 struct PillView: View {
     @ObservedObject var model: PillModel
@@ -135,7 +169,19 @@ struct PillView: View {
             IdleBar(status: status)
                 .transition(.scale(scale: 0.7).combined(with: .opacity))
         default:
-            HStack(spacing: 10) { activeContent }
+            VStack(spacing: 4) {
+                if case .listening = model.state, !model.liveText.isEmpty {
+                    Text(model.liveText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(2)
+                        .truncationMode(.head)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 440)
+                        .transition(.opacity)
+                }
+                HStack(spacing: 10) { activeContent }
+            }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(Capsule().fill(Color(white: 0.07).opacity(0.93)))
@@ -148,26 +194,37 @@ struct PillView: View {
 
     @ViewBuilder private var activeContent: some View {
         switch model.state {
-        case let .listening(command, handsFree):
-            let tint = command ? brandViolet : brandCyan
+        case let .listening(mode, handsFree):
+            let color = modeTint(mode)
             ZStack {
                 Circle()
-                    .fill(tint.opacity(0.28))
+                    .fill(color.opacity(0.28))
                     .frame(width: 22, height: 22)
                     .scaleEffect(1 + model.level * 0.7)
-                Image(systemName: command ? "wand.and.stars" : "mic.fill")
+                Image(systemName: modeIcon(mode))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
             }
             .frame(width: 26, height: 26)
-            VoiceBars(level: model.level, tint: tint)
-            if handsFree {
+            VoiceBars(level: model.level, tint: color)
+            if mode == .meeting, let started = model.meetingStartedAt {
+                TimelineView(.periodic(from: started, by: 1)) { timeline in
+                    let seconds = Int(timeline.date.timeIntervalSince(started))
+                    Text(String(format: "Recording meeting · %d:%02d · stop from the menu bar", seconds / 60, seconds % 60))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+            } else if mode == .translate {
+                Text("Translating → \(model.translateTarget)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.7))
+            } else if handsFree {
                 Text("tap ⌘ to finish · esc to cancel")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
             }
-        case let .processing(command):
-            ProcessingDots(tint: command ? brandViolet : brandCyan)
+        case let .processing(mode):
+            ProcessingDots(tint: modeTint(mode))
         case let .message(text, isError):
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(isError ? Color.orange : Color.green)

@@ -60,6 +60,55 @@ enum AXContext {
         selectedRange(element)?.location
     }
 
+    /// Selects a range in a text field. False when the app doesn't allow it.
+    static func select(_ range: NSRange, in element: AXUIElement) -> Bool {
+        var cf = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &cf) else { return false }
+        return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+    }
+
+    /// Replaces the selection with `text` ("" deletes it). False when the app doesn't allow it.
+    static func replaceSelection(with text: String, in element: AXUIElement) -> Bool {
+        AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    }
+
+    /// The text visible in the focused window (an email thread, a chat), for reply context.
+    /// Walks the Accessibility tree in reading order within a time and size budget and keeps
+    /// the end, where the newest messages usually are. Skips the field being typed into.
+    /// Safe to call off the main thread.
+    static func visibleConversation(pid: pid_t, excluding focused: AXUIElement?, maxCharacters: Int = 3000) -> String? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        guard let window = element(app, kAXFocusedWindowAttribute) else { return nil }
+        let deadline = Date().addingTimeInterval(0.35)
+        var pieces: [String] = []
+        var visited = 0
+        var lastPiece = ""
+
+        func walk(_ node: AXUIElement, depth: Int) {
+            guard depth < 40, visited < 4000, Date() < deadline else { return }
+            visited += 1
+            if let focused, CFEqual(node, focused) { return }
+            let role = string(node, kAXRoleAttribute) ?? ""
+            if role == "AXSecureTextField" { return }
+            if ["AXStaticText", "AXTextArea", "AXHeading", "AXLink"].contains(role) {
+                let text = (string(node, kAXValueAttribute) ?? string(node, kAXTitleAttribute) ?? string(node, kAXDescriptionAttribute) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.count > 1, text != lastPiece {
+                    pieces.append(text)
+                    lastPiece = text
+                }
+                if role == "AXStaticText" { return }
+            }
+            guard let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] else { return }
+            for child in children { walk(child, depth: depth + 1) }
+        }
+        walk(window, depth: 0)
+        let joined = pieces.joined(separator: "\n")
+        guard joined.count > 20 else { return nil }
+        return String(joined.suffix(maxCharacters))
+    }
+
     static func focusedWindowTitle(pid: pid_t) -> String? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)

@@ -7,6 +7,10 @@ let package = Package(
     products: [
         .executable(name: "VoiceFlow", targets: ["VoiceFlow"]),
     ],
+    dependencies: [
+        // On-device speaker diarization (who spoke when) on the Neural Engine; free, Apache-2.0.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.5"),
+    ],
     targets: [
         // Pure logic: config, hotkey state machine, text processing, prompts, Claude client, history.
         .target(
@@ -17,7 +21,7 @@ let package = Package(
         // The macOS menu-bar app: audio, speech engines, event tap, UI.
         .executableTarget(
             name: "VoiceFlow",
-            dependencies: ["VoiceFlowCore"],
+            dependencies: ["VoiceFlowCore", .product(name: "FluidAudio", package: "FluidAudio")],
             path: "Sources/VoiceFlow",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

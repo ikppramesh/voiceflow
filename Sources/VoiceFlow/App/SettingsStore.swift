@@ -19,7 +19,7 @@ final class SettingsStore: ObservableObject {
 
     var configPath: String { store.fileURL.path }
 
-    init(store: ConfigStore = ConfigStore()) {
+    init(store: ConfigStore = ConfigStore.standard()) {
         self.store = store
         self.config = store.load()
     }
@@ -42,7 +42,7 @@ final class SettingsStore: ObservableObject {
 }
 
 enum SettingsTab: String, Hashable {
-    case general, transcription, ai, dictionary, history
+    case general, transcription, ai, dictionary, privacy, history
 }
 
 /// State the Settings window shows that doesn't live in the config file.

@@ -7,6 +7,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let statusLine = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
     private let handsFreeItem = NSMenuItem(title: "Start Hands-free Dictation", action: nil, keyEquivalent: "")
+    private let meetingItem = NSMenuItem(title: "Record a Meeting…", action: nil, keyEquivalent: "")
+    private let undoItem = NSMenuItem(title: "Undo Last Dictation (⌃⌘Z)", action: nil, keyEquivalent: "")
+    private let rawItem = NSMenuItem(title: "Use What I Actually Said (⌃⌘R)", action: nil, keyEquivalent: "")
     private let recentMenu = NSMenu(title: "Recent Dictations")
     private let controller: AppController
     private let openSettings: (SettingsTab) -> Void
@@ -29,6 +32,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         statusLine.title = status.menuTitle
         setIcon(status == .ready ? nil : status.symbol)
         handsFreeItem.title = controller.isHandsFree ? "Finish Hands-free Dictation" : "Start Hands-free Dictation"
+        meetingItem.title = controller.meeting.isRecording ? "Stop Meeting & Write Notes" : "Record a Meeting…"
     }
 
     private func build() {
@@ -36,7 +40,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         statusLine.isEnabled = false
         menu.addItem(statusLine)
-        let hint = NSMenuItem(title: "Hold ⌥ to talk · double-tap ⌘ for hands-free", action: nil, keyEquivalent: "")
+        let hint = NSMenuItem(title: "Hold ⌥ to talk · double-tap ⌘ hands-free · ⌥⇧ translate", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
         menu.addItem(.separator())
@@ -45,6 +49,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         handsFreeItem.target = self
         menu.addItem(handsFreeItem)
         menu.addItem(item("Paste Last Dictation (⌃⌘V)", #selector(pasteLast)))
+        undoItem.action = #selector(undoLast)
+        undoItem.target = self
+        menu.addItem(undoItem)
+        rawItem.action = #selector(useRaw)
+        rawItem.target = self
+        menu.addItem(rawItem)
+        meetingItem.action = #selector(toggleMeeting)
+        meetingItem.target = self
+        menu.addItem(meetingItem)
 
         let recentItem = NSMenuItem(title: "Recent Dictations", action: nil, keyEquivalent: "")
         recentMenu.delegate = self
@@ -53,6 +66,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         menu.addItem(item("History…", #selector(showHistory), key: "y"))
+        menu.addItem(item("Rebuild My Voice Profile", #selector(rebuildProfile)))
+        menu.addItem(item("Open Meeting Notes Folder", #selector(openMeetings)))
         menu.addItem(item("Settings…", #selector(showSettings), key: ","))
         menu.addItem(.separator())
         menu.addItem(item("Quit VoiceFlow", #selector(quit), key: "q"))
@@ -120,6 +135,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleHandsFree() { controller.toggleHandsFree() }
+    @objc private func toggleMeeting() { controller.toggleMeeting() }
+    @objc private func rebuildProfile() { controller.refreshVoiceProfile(force: true) }
+    @objc private func openMeetings() {
+        let folder = MeetingRecorder.folder(controller.settings.config)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+    @objc private func undoLast() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [controller] in controller.undoLast(replacingWithRaw: false) }
+    }
+    @objc private func useRaw() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [controller] in controller.undoLast(replacingWithRaw: true) }
+    }
     @objc private func pasteLast() {
         // Give the menu time to close so focus returns to the previous app.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [controller] in

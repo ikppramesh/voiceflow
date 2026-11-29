@@ -29,7 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Permissions.requestAccessibility()
                 Permissions.openAccessibilitySettings()
             },
-            reprepareEngine: { [weak self] in self?.controller.reprepareEngine() })
+            reprepareEngine: { [weak self] in self?.controller.reprepareEngine() },
+            rebuildVoiceProfile: { [weak self] in self?.controller.refreshVoiceProfile(force: true) })
 
         settingsWindow = SettingsWindowController(store: settings, history: history, ui: ui, actions: actions)
         statusItem = StatusItemController(controller: controller) { [weak self] tab in
@@ -60,6 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !Permissions.accessibilityTrusted || Permissions.microphoneStatus != .authorized {
             settingsWindow.show(tab: .general)
         }
+    }
+
+    /// Opening VoiceFlow again (Finder, Launchpad, Spotlight, `open`) while it runs shows Settings.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        settingsWindow?.show(tab: ui.tab)
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -111,9 +111,10 @@ public struct LanguageProfile: Equatable, Sendable {
             lines.append("""
             - The speaker mixes \(mixedNames) words, phrases and sometimes whole clauses into their English \
             (\(mixed.map { $0 == .hindi ? "Hinglish" : "Tenglish" }.joined(separator: ", "))). \
-            The speech recognizer only knows English, so those words arrive as English soundalikes or nonsense \
-            ("tick hai" for "theek hai", "a mind he" for "emaindi", "chef pu" for "cheppu"). Recover the word \
-            actually said from its sound, the words around it and the context. Do this only where the English \
+            The speech recognizer often mishears those words as English soundalikes or nonsense \
+            ("tick hai" for "theek hai", "a mind he" for "emaindi", "call" for "kal"), spells them loosely \
+            ("thik", "bagandi") or writes them in Devanagari or Telugu script. Recover the word actually said \
+            from its sound, the words around it and the context. Do this only where the English \
             doesn't make sense; a sentence that is real English stays English.
             - Never translate in either direction. Keep each word in the language it was spoken in, in the speaker's order.
             - \(scriptRule)
@@ -164,7 +165,51 @@ public struct LanguageProfile: Equatable, Sendable {
     ]
 }
 
+/// The speech-recognition language for one app ("WhatsApp → Telugu").
+public struct AppLanguageRule: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var bundleID: String
+    public var appName: String
+    public var localeIdentifier: String
+    public init(id: UUID = UUID(), bundleID: String, appName: String, localeIdentifier: String) {
+        self.id = id
+        self.bundleID = bundleID
+        self.appName = appName
+        self.localeIdentifier = localeIdentifier
+    }
+}
+
+/// Recognition languages offered in Settings (all on-device with Apple's engine).
+public enum RecognitionLanguage {
+    public static let choices: [(id: String, label: String)] = [
+        ("en-IN", "English (India) — Hinglish/Tenglish repaired by Claude"),
+        ("mul-IN", "Indian multilingual — mixed Indian languages"),
+        ("hi-IN", "Hindi"),
+        ("te-IN", "Telugu"),
+        ("en-US", "English (US)"),
+        ("en-GB", "English (UK)"),
+    ]
+    public static func label(_ id: String) -> String {
+        choices.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }?.label ?? id
+    }
+}
+
 public extension VoiceFlowConfig {
+    /// The recognition locale for the app being dictated into.
+    func recognitionLocale(for bundleID: String?) -> String {
+        if let bundleID, let rule = appLanguages.first(where: { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }),
+           !rule.localeIdentifier.trimmed.isEmpty {
+            return rule.localeIdentifier
+        }
+        return effectiveLocaleIdentifier
+    }
+
+    /// Every locale the on-device engine should keep ready.
+    var recognitionLocales: [String] {
+        var seen = Set<String>()
+        return ([effectiveLocaleIdentifier] + appLanguages.map(\.localeIdentifier)).filter { seen.insert($0.lowercased()).inserted }
+    }
+
     var languageProfile: LanguageProfile {
         LanguageProfile(
             indianEnglish: indianEnglish,
@@ -172,12 +217,15 @@ public extension VoiceFlowConfig {
             script: mixedScript)
     }
 
-    /// The locale the recognizer uses: the one picked in Settings, else English (India)
-    /// when Indian English is on, else empty (the system language).
+    /// The locale the recognizer uses: the one picked in Settings; else, with Indian English
+    /// on, Apple's Indian multilingual model while Hindi/Telugu mixing is on (it hears "yaar",
+    /// "theek hai", "kal" far better than English (India) does) or English (India) otherwise;
+    /// else empty (the system language).
     var effectiveLocaleIdentifier: String {
         let picked = localeIdentifier.trimmed
         if !picked.isEmpty { return picked }
-        return indianEnglish ? "en-IN" : ""
+        guard indianEnglish else { return "" }
+        return languageProfile.mixed.isEmpty ? "en-IN" : "mul-IN"
     }
 
     /// Whisper's `language` field. Left unset while mixing languages so Whisper doesn't

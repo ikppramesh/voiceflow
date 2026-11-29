@@ -60,6 +60,13 @@ final class EditWatcher {
         _ = read()
     }
 
+    /// End the watch without learning (the dictation was undone).
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+        watch = nil
+    }
+
     /// End the watch and report the edits, if any.
     func finish() {
         timer?.invalidate()

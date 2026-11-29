@@ -7,10 +7,12 @@ import Speech
 ///   VoiceFlow --selftest                     permissions, engine and config status
 ///   VoiceFlow --transcribe <audio file>      run a file through transcription + cleanup
 ///   VoiceFlow --cleanup "<text>" [--app id]  run text through the editing step only
+///   VoiceFlow --notes <audio file> [--language te|hi|en] [--no-speakers]
+///                                            free on-device transcript with speaker labels, as JSON (OpenClaw Notes)
 ///   add --no-ai to skip Claude
 enum CLI {
     static func handles(_ arguments: [String]) -> Bool {
-        arguments.contains { ["--selftest", "--transcribe", "--cleanup", "--help"].contains($0) }
+        arguments.contains { ["--selftest", "--transcribe", "--cleanup", "--notes", "--help"].contains($0) }
     }
 
     static func run(_ arguments: [String]) -> Never {
@@ -23,12 +25,14 @@ enum CLI {
 
     @MainActor
     private static func main(_ arguments: [String]) async -> Int32 {
-        var config = ConfigStore().load()
+        var config = ConfigStore.standard().load()
         if arguments.contains("--no-ai") { config.aiCleanupEnabled = false }
+        if arguments.contains("--local") { config.localAI = .always }
+        if let locale = value(after: "--locale", in: arguments) { config.localeIdentifier = locale }
         let appID = value(after: "--app", in: arguments)
 
         if arguments.contains("--help") {
-            print("usage: VoiceFlow [--selftest] [--transcribe <file>] [--cleanup <text>] [--app <bundle id>] [--no-ai]")
+            print("usage: VoiceFlow [--selftest] [--transcribe <file>] [--notes <file> [--language te] [--no-speakers]] [--cleanup <text>] [--app <bundle id>] [--no-ai] [--local] [--locale <id>]")
             return 0
         }
         if arguments.contains("--selftest") {
@@ -38,6 +42,9 @@ enum CLI {
         if let path = value(after: "--transcribe", in: arguments) {
             return await transcribe(path: path, config: config, appID: appID)
         }
+        if let path = value(after: "--notes", in: arguments) {
+            return await notes(path: path, config: config, language: value(after: "--language", in: arguments), diarize: !arguments.contains("--no-speakers"))
+        }
         if let text = value(after: "--cleanup", in: arguments) {
             return await cleanup(text: text, raw: text, config: config, appID: appID)
         }
@@ -46,7 +53,7 @@ enum CLI {
 
     @MainActor
     private static func selfTest(config: VoiceFlowConfig) async {
-        print("Config:        \(ConfigStore().fileURL.path)")
+        print("Config:        \(ConfigStore.standard().fileURL.path)")
         print("Engine:        \(config.engine.label)")
         let localeID = config.effectiveLocaleIdentifier
         print("Language:      \(localeID.isEmpty ? "system (\(Locale.current.identifier))" : localeID)")
@@ -63,7 +70,10 @@ enum CLI {
             print("Model assets:  \(await AssetInventory.status(forModules: [module]))")
         }
         let key = config.effectiveAnthropicKey
-        print("AI editing:    \(config.aiCleanupEnabled ? "on" : "off"), model \(config.claudeModel), key \(key.isEmpty ? "missing" : "set")")
+        let models = config.modelStrategy == .auto ? "\(config.basicModel) → \(config.advancedModel) when complex" : config.claudeModel
+        print("AI editing:    \(config.aiCleanupEnabled ? "on" : "off"), \(models), key \(key.isEmpty ? "missing" : "set (keychain)")")
+        print("Local AI:      \(config.localAI.rawValue) \(config.localAI == .off ? "" : config.localAIURL)")
+        print("Per-app langs: \(config.appLanguages.map { "\($0.appName)=\($0.localeIdentifier)" }.joined(separator: ", "))")
     }
 
     @MainActor
@@ -92,6 +102,22 @@ enum CLI {
         }
     }
 
+    /// Prints only JSON on stdout (errors as {"error": "..."}), so a caller can parse it directly.
+    @MainActor
+    private static func notes(path: String, config: VoiceFlowConfig, language: String?, diarize: Bool) async -> Int32 {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        do {
+            let result = try await NotesEngine.run(path: path, config: config, language: language, diarize: diarize)
+            print(String(data: try encoder.encode(result), encoding: .utf8) ?? "{}")
+            return 0
+        } catch {
+            let message = (try? encoder.encode(["error": error.localizedDescription])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            print(message)
+            return 1
+        }
+    }
+
     @MainActor
     private static func cleanup(text: String, raw: String, config: VoiceFlowConfig, appID: String?) async -> Int32 {
         let category = AppClassifier.category(bundleID: appID, windowTitle: nil)
@@ -100,7 +126,7 @@ enum CLI {
         do {
             let output = try await DictationPipeline.makeDefault(config: config).run(transcript: text, context: context)
             let elapsed = String(format: "%.2f", Date().timeIntervalSince(started))
-            print("Final text (\(output.aiUsed ? "Claude \(config.claudeModel)" : "offline cleanup"), \(elapsed)s, style \(config.style(for: category).label)):")
+            print("Final text (\(output.model ?? "offline cleanup"), \(elapsed)s, style \(config.style(for: category).label)):")
             print("  \(output.text)")
             if let warning = output.warning { print("warning: \(warning)") }
             return 0

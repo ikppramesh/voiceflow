@@ -5,19 +5,24 @@ public struct HistoryEntry: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var date: Date
     public var appName: String?
+    public var bundleID: String?
     public var mode: DictationMode
     public var rawText: String
     public var finalText: String
     public var audioSeconds: Double
     public var aiUsed: Bool
+    /// The model that edited it ("claude-haiku-5-5").
+    public var model: String?
 
     public init(
-        id: UUID = UUID(), date: Date = Date(), appName: String?, mode: DictationMode,
-        rawText: String, finalText: String, audioSeconds: Double, aiUsed: Bool
+        id: UUID = UUID(), date: Date = Date(), appName: String?, bundleID: String? = nil, mode: DictationMode,
+        rawText: String, finalText: String, audioSeconds: Double, aiUsed: Bool, model: String? = nil
     ) {
         self.id = id
         self.date = date
         self.appName = appName
+        self.bundleID = bundleID
+        self.model = model
         self.mode = mode
         self.rawText = rawText
         self.finalText = finalText

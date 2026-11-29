@@ -3,7 +3,8 @@ import Foundation
 import Speech
 
 /// Apple's on-device SpeechAnalyzer (macOS 26+). Streams audio while you talk, so
-/// by the time the key is released most of the transcript is already done.
+/// by the time the key is released most of the transcript is already done. Several
+/// languages can be kept ready at once (per-app recognition languages).
 final class AppleSpeechEngine {
     struct Prepared {
         let locale: Locale
@@ -11,9 +12,18 @@ final class AppleSpeechEngine {
         let format: AVAudioFormat
     }
 
-    private(set) var prepared: Prepared?
+    /// Keyed by the locale identifier that was asked for ("" = system).
+    private var preparedByID: [String: Prepared] = [:]
+
+    func prepared(for localeID: String) -> Prepared? { preparedByID[localeID.trimmed.lowercased()] }
 
     func prepare(localeID: String, onProgress: @escaping (Double) -> Void) async throws -> Prepared {
+        let result = try await prepareModule(localeID: localeID, onProgress: onProgress)
+        preparedByID[localeID.trimmed.lowercased()] = result
+        return result
+    }
+
+    private func prepareModule(localeID: String, onProgress: @escaping (Double) -> Void) async throws -> Prepared {
         let requested = localeID.trimmingCharacters(in: .whitespaces).isEmpty
             ? Locale.current : Locale(identifier: localeID)
 
@@ -36,9 +46,10 @@ final class AppleSpeechEngine {
         throw TranscriptionError.unsupportedLocale(requested.identifier)
     }
 
-    func makeSession(vocabulary: [String]) throws -> TranscriptionSession {
-        guard let prepared else { throw TranscriptionError.notReady("The speech model isn't ready yet.") }
-        return AppleSpeechSession(prepared: prepared, vocabulary: vocabulary)
+    /// `onPartial` gets the running transcript (final + in-progress words) for the live preview.
+    func makeSession(localeID: String, vocabulary: [String], onPartial: ((String) -> Void)?) throws -> TranscriptionSession {
+        guard let prepared = prepared(for: localeID) else { throw TranscriptionError.notReady("The speech model isn't ready yet.") }
+        return AppleSpeechSession(prepared: prepared, vocabulary: vocabulary, onPartial: onPartial)
     }
 
     private func finishPreparing(
@@ -49,9 +60,7 @@ final class AppleSpeechEngine {
             throw TranscriptionError.engineUnavailable("No audio format is compatible with the speech model.")
         }
         await Self.warmUp(module: module, format: format)
-        let result = Prepared(locale: locale, useSpeechTranscriber: transcriber, format: format)
-        prepared = result
-        return result
+        return Prepared(locale: locale, useSpeechTranscriber: transcriber, format: format)
     }
 
     private static func ensureAssets(
@@ -93,32 +102,36 @@ final class AppleSpeechSession: TranscriptionSession {
     private let targetFormat: AVAudioFormat
     private var converter: PCMConverter?  // audio thread only
 
-    init(prepared: AppleSpeechEngine.Prepared, vocabulary: [String]) {
+    init(prepared: AppleSpeechEngine.Prepared, vocabulary: [String], onPartial: ((String) -> Void)? = nil) {
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .unbounded)
         self.continuation = continuation
         self.targetFormat = prepared.format
 
         let module: any SpeechModule
+        // Progressive presets also report in-progress ("volatile") words, for the live preview.
+        let live = onPartial != nil
+        func collect<S: AsyncSequence>(_ results: S, text: @escaping (S.Element) -> String, isFinal: @escaping (S.Element) -> Bool) -> Task<String, Error> {
+            Task {
+                var parts: [String] = []
+                for try await result in results {
+                    if isFinal(result) {
+                        parts.append(text(result))
+                        onPartial?(AppleSpeechSession.join(parts))
+                    } else {
+                        onPartial?(AppleSpeechSession.join(parts + [text(result)]))
+                    }
+                }
+                return AppleSpeechSession.join(parts)
+            }
+        }
         if prepared.useSpeechTranscriber {
-            let transcriber = SpeechTranscriber(locale: prepared.locale, preset: .transcription)
+            let transcriber = SpeechTranscriber(locale: prepared.locale, preset: live ? .progressiveTranscription : .transcription)
             module = transcriber
-            resultsTask = Task {
-                var parts: [String] = []
-                for try await result in transcriber.results where result.isFinal {
-                    parts.append(String(result.text.characters))
-                }
-                return AppleSpeechSession.join(parts)
-            }
+            resultsTask = collect(transcriber.results, text: { String($0.text.characters) }, isFinal: { $0.isFinal })
         } else {
-            let transcriber = DictationTranscriber(locale: prepared.locale, preset: .longDictation)
+            let transcriber = DictationTranscriber(locale: prepared.locale, preset: live ? .progressiveLongDictation : .longDictation)
             module = transcriber
-            resultsTask = Task {
-                var parts: [String] = []
-                for try await result in transcriber.results where result.isFinal {
-                    parts.append(String(result.text.characters))
-                }
-                return AppleSpeechSession.join(parts)
-            }
+            resultsTask = collect(transcriber.results, text: { String($0.text.characters) }, isFinal: { $0.isFinal })
         }
 
         let analyzer = SpeechAnalyzer(

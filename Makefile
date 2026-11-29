@@ -15,11 +15,12 @@ check:          ## Run the unit checks
 run: app        ## Build and launch from build/
 	open $(APP)
 
-install: app    ## Install to ~/Applications and launch
+install: app    ## Install to ~/Applications and launch (moves the build, so only one copy exists)
 	-pkill -x VoiceFlow
 	rm -rf "$(INSTALL_DIR)/VoiceFlow.app"
 	mkdir -p "$(INSTALL_DIR)"
-	cp -R $(APP) "$(INSTALL_DIR)/"
+	mv $(APP) "$(INSTALL_DIR)/"
+	touch "$(INSTALL_DIR)/VoiceFlow.app"
 	open "$(INSTALL_DIR)/VoiceFlow.app"
 
 uninstall:

@@ -19,7 +19,9 @@ func claudeChecks(_ t: Checks) {
 
         let json = body(request)
         t.equal(json["model"] as? String, "claude-opus-5-5")
-        t.equal(json["system"] as? String, "sys")
+        let system = try t.require((json["system"] as? [[String: Any]])?.first)
+        t.equal(system["text"] as? String, "sys")
+        t.equal((system["cache_control"] as? [String: Any])?["type"] as? String, "ephemeral")
         t.equal(json["fallbacks"] as? String, "default")
         t.expect(json["temperature"] == nil, "temperature must not be sent")
         t.expect(json["thinking"] == nil, "thinking is always on for Opus 5.5; don't send it")
@@ -34,6 +36,8 @@ func claudeChecks(_ t: Checks) {
             .makeRequest(system: "s", user: "u")
         t.equal(request.value(forHTTPHeaderField: "anthropic-beta"), nil)
         t.expect(body(request)["fallbacks"] == nil)
+        // Fastest: Haiku with thinking off (allowed at effort high or below).
+        t.equal((body(request)["thinking"] as? [String: Any])?["type"] as? String, "disabled")
     }
 
     t.run("missing key throws") {

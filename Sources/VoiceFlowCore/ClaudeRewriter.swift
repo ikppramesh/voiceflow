@@ -3,6 +3,12 @@ import Foundation
 /// Something that turns (system prompt, user message) into edited text.
 public protocol TextRewriter: Sendable {
     func rewrite(system: String, user: String) async throws -> String
+    /// Shown in logs and History ("claude-haiku-5-5", "qwen3:14b").
+    var name: String { get }
+}
+
+public extension TextRewriter {
+    var name: String { "custom" }
 }
 
 public enum ClaudeError: Error, LocalizedError, Equatable {
@@ -36,6 +42,7 @@ public struct ClaudeRewriter: TextRewriter {
     public var effort: String
     public var timeout: TimeInterval
     public var maxTokens: Int
+    public var name: String { model }
 
     public init(apiKey: String, model: String, effort: String, timeout: TimeInterval = 20, maxTokens: Int = 8192) {
         self.apiKey = apiKey
@@ -50,31 +57,44 @@ public struct ClaudeRewriter: TextRewriter {
         !model.contains("haiku")
     }
 
-    static let outputSchema: [String: Any] = [
+    public static let outputSchema: [String: Any] = [
         "type": "object",
         "properties": ["text": ["type": "string"]],
         "required": ["text"],
         "additionalProperties": false,
     ]
 
-    public static func makeBody(model: String, effort: String, maxTokens: Int, system: String, user: String) -> [String: Any] {
+    /// Haiku answers fastest with thinking off; it accepts that at effort high or below.
+    /// (Opus 5.5 and Sonnet 5.5 reject `disabled`, so they keep their default.)
+    static func disablesThinking(_ model: String, effort: String) -> Bool {
+        model.contains("haiku") && ["low", "medium", "high"].contains(effort)
+    }
+
+    public static func makeBody(
+        model: String, effort: String, maxTokens: Int, system: String, user: String,
+        schema: [String: Any] = outputSchema
+    ) -> [String: Any] {
         var body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens,
-            "system": system,
+            // Cached: the instructions are identical from one dictation to the next.
+            "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
             "messages": [["role": "user", "content": user]],
             "output_config": [
                 "effort": effort,
-                "format": ["type": "json_schema", "schema": outputSchema],
+                "format": ["type": "json_schema", "schema": schema],
             ],
         ]
+        if disablesThinking(model, effort: effort) {
+            body["thinking"] = ["type": "disabled"]
+        }
         if supportsServerFallback(model) {
             body["fallbacks"] = "default"
         }
         return body
     }
 
-    public func makeRequest(system: String, user: String) throws -> URLRequest {
+    public func makeRequest(system: String, user: String, schema: [String: Any] = outputSchema) throws -> URLRequest {
         guard !apiKey.trimmed.isEmpty else { throw ClaudeError.missingAPIKey }
         var request = URLRequest(url: Self.endpoint, timeoutInterval: timeout)
         request.httpMethod = "POST"
@@ -84,12 +104,20 @@ public struct ClaudeRewriter: TextRewriter {
         if Self.supportsServerFallback(model) {
             request.setValue(Self.fallbackBeta, forHTTPHeaderField: "anthropic-beta")
         }
-        let body = Self.makeBody(model: model, effort: effort, maxTokens: maxTokens, system: system, user: user)
+        let body = Self.makeBody(model: model, effort: effort, maxTokens: maxTokens, system: system, user: user, schema: schema)
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
 
     public static func parseResponse(data: Data, statusCode: Int) throws -> String {
+        guard let result = try parseObject(data: data, statusCode: statusCode)["text"] as? String else {
+            throw ClaudeError.badResponse("missing text field")
+        }
+        return result
+    }
+
+    /// The structured-output JSON object from a response.
+    public static func parseObject(data: Data, statusCode: Int) throws -> [String: Any] {
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard statusCode == 200 else {
             let message = ((object?["error"] as? [String: Any])?["message"] as? String)
@@ -106,10 +134,25 @@ public struct ClaudeRewriter: TextRewriter {
             .compactMap { $0["text"] as? String }
             .joined()
         guard let json = text.data(using: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-              let result = parsed["text"] as? String
-        else { throw ClaudeError.badResponse("missing text field") }
-        return result
+              let parsed = try? JSONSerialization.jsonObject(with: json) as? [String: Any]
+        else { throw ClaudeError.badResponse("not a JSON object") }
+        return parsed
+    }
+
+    /// A structured-output call with any schema (voice profile, meeting notes).
+    public func completeJSON(system: String, user: String, schema: [String: Any]) async throws -> [String: Any] {
+        let request = try makeRequest(system: system, user: user, schema: schema)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return try Self.parseObject(data: data, statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// Worth retrying on the stronger model: a refusal, a cut-off reply, or the API being busy.
+    public static func isRetryableOnAnotherModel(_ error: Error) -> Bool {
+        switch error as? ClaudeError {
+        case .refusal, .truncated, .badResponse: return true
+        case let .http(status, _): return status == 429 || status >= 500
+        default: return false
+        }
     }
 
     public func rewrite(system: String, user: String) async throws -> String {

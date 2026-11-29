@@ -220,7 +220,7 @@ public extension VoiceFlowConfig {
     /// The user's vocabulary plus the right side of learned fixes, for the recognizer.
     var recognitionVocabulary: [String] {
         var seen = Set<String>()
-        return (vocabulary + learnedCorrections.map(\.right)).map(\.trimmed).filter {
+        return (vocabulary + profileVocabulary + learnedCorrections.map(\.right)).map(\.trimmed).filter {
             !$0.isEmpty && seen.insert($0.lowercased()).inserted
         }
     }

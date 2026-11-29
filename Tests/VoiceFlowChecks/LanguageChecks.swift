@@ -5,7 +5,7 @@ func languageChecks(_ t: Checks) {
     t.run("Indian English with Hindi and Telugu is the default") {
         let config = VoiceFlowConfig()
         t.equal(config.languageProfile, LanguageProfile(indianEnglish: true, mixed: [.hindi, .telugu], script: .roman))
-        t.equal(config.effectiveLocaleIdentifier, "en-IN")
+        t.equal(config.effectiveLocaleIdentifier, "mul-IN")  // Indian multilingual hears Hinglish best
         // Whisper must auto-detect while mixing, or it translates Hindi/Telugu into English.
         t.equal(config.whisperLanguage, nil)
     }
@@ -21,6 +21,7 @@ func languageChecks(_ t: Checks) {
         var config = VoiceFlowConfig()
         config.mixHindi = false
         config.mixTelugu = false
+        t.equal(config.effectiveLocaleIdentifier, "en-IN")
         t.equal(config.whisperLanguage, "en")
         t.expect(PromptBuilder.dictationSystemPrompt(for: config.languageProfile).contains("lakh"))
         t.expect(!PromptBuilder.dictationSystemPrompt(for: config.languageProfile).contains("Tenglish"))

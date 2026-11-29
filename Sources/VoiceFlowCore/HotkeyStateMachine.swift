@@ -5,15 +5,21 @@ public enum DictationMode: String, Codable, Equatable, Sendable {
     case dictation
     /// Speak an instruction → selected text is rewritten (or new text is written).
     case command
+    /// Speak in any language → the translation is typed (hold ⌥ + ⇧).
+    case translate
+    /// A long recording turned into notes.
+    case meeting
 }
 
 /// Keyboard facts the event tap reports, already filtered to the ones that matter.
 public enum HotkeyEvent: Equatable, Sendable {
     /// The configured Option key went down.
-    case triggerDown(time: TimeInterval, controlHeld: Bool, otherModifiersHeld: Bool)
+    case triggerDown(time: TimeInterval, controlHeld: Bool, otherModifiersHeld: Bool, shiftHeld: Bool = false)
     case triggerUp(time: TimeInterval)
     /// Control was pressed while the trigger is held → Command Mode.
     case controlDown
+    /// Shift was pressed while the trigger is held → Translate.
+    case shiftDown
     /// ⌘ went down. `otherModifiersHeld`: ⌥, ⌃, ⇧ or fn was already down.
     case commandDown(time: TimeInterval, otherModifiersHeld: Bool)
     case commandUp(time: TimeInterval)
@@ -56,7 +62,7 @@ public struct HotkeyResult: Equatable, Sendable {
 /// - hold ⌥ → talk, release → insert
 /// - tap ⌘ twice → hands-free; tap ⌘ once more to stop and insert, Esc to cancel
 ///   (⌘ shortcuts like ⌘C or ⌘Tab while listening don't stop it: only a clean ⌘ tap does)
-/// - hold ⌥ and add ⌃ → Command Mode
+/// - hold ⌥ and add ⌃ → Command Mode; add ⇧ → Translate
 /// - ⌥ used as part of a shortcut (⌥+key, ⌘⌥…, ⌥-click) → silently ignored
 public struct HotkeyStateMachine: Sendable {
     public enum State: Equatable, Sendable {
@@ -107,7 +113,7 @@ public struct HotkeyStateMachine: Sendable {
             defer { commandPressAt = nil }
             if let down = commandPressAt, time - down <= maxTapDuration { return true }
             lastCommandTapUpAt = nil
-        case .otherKeyDown, .otherModifierDown, .triggerDown, .controlDown, .escapeDown:
+        case .otherKeyDown, .otherModifierDown, .triggerDown, .controlDown, .shiftDown, .escapeDown:
             // ⌘ was part of a shortcut (⌘C, ⌘-click, ⌘⌥…): not a tap.
             commandPressAt = nil
             lastCommandTapUpAt = nil
@@ -135,6 +141,9 @@ public struct HotkeyStateMachine: Sendable {
             case .controlDown:
                 state = .pending(downAt: downAt, mode: .command)
                 return HotkeyResult([.modeChanged(.command)])
+            case .shiftDown:
+                state = .pending(downAt: downAt, mode: .translate)
+                return HotkeyResult([.modeChanged(.translate)])
             case .otherKeyDown, .otherModifierDown, .escapeDown, .commandDown:
                 state = .idle
                 return HotkeyResult([.cancel(silent: true)])
@@ -151,6 +160,10 @@ public struct HotkeyStateMachine: Sendable {
                 guard mode != .command else { return .none }
                 state = .holding(mode: .command)
                 return HotkeyResult([.modeChanged(.command)])
+            case .shiftDown:
+                guard mode == .dictation else { return .none }
+                state = .holding(mode: .translate)
+                return HotkeyResult([.modeChanged(.translate)])
             case .otherKeyDown, .otherModifierDown, .commandDown:
                 state = .idle
                 return HotkeyResult([.cancel(silent: false)])
@@ -195,9 +208,9 @@ public struct HotkeyStateMachine: Sendable {
             return .none
         }
         switch event {
-        case let .triggerDown(time, controlHeld, otherModifiersHeld):
+        case let .triggerDown(time, controlHeld, otherModifiersHeld, shiftHeld):
             guard !otherModifiersHeld else { return .none }
-            let mode: DictationMode = controlHeld ? .command : .dictation
+            let mode: DictationMode = controlHeld ? .command : (shiftHeld ? .translate : .dictation)
             state = .pending(downAt: time, mode: mode)
             return HotkeyResult([.startCapture(mode), .scheduleTick(after: activationDelay)])
         case .toggleHandsFree:

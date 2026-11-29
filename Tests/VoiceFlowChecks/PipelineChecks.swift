@@ -86,9 +86,12 @@ func pipelineChecks(_ t: Checks) async {
     t.run("makeDefault respects the toggle and the key") {
         var config = VoiceFlowConfig()
         config.anthropicAPIKey = "sk-x"
-        t.expect(DictationPipeline.makeDefault(config: config).rewriter != nil)
+        let rewriters = DictationPipeline.makeDefault(config: config).rewriters
+        t.equal(rewriters.basic?.name, "claude-haiku-5-5")
+        t.equal(rewriters.advanced?.name, "claude-sonnet-5-5")
+        t.expect(DictationPipeline.makeDefault(config: config, cloudAllowed: false).rewriters.isEmpty)
         config.aiCleanupEnabled = false
-        t.expect(DictationPipeline.makeDefault(config: config).rewriter == nil)
+        t.expect(DictationPipeline.makeDefault(config: config).rewriters.isEmpty)
     }
 }
 
